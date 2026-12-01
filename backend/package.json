@@ -1,0 +1,20 @@
+{
+  "name": "safetrade-backend",
+  "version": "1.1.0",
+  "description": "SafeTrade backend: indexes EscrowMarketplace events, stores signed off-chain listing details, serves a REST API and the web front end.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4",
+    "express": "^4.21.2"
+  }
+}

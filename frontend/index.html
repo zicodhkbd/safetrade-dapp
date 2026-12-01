@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeTrade Escrow</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #16181d; --muted: #5d6470; --line: #dfe3e8;
+    --accent: #1f6feb; --accent-ink: #ffffff; --good: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+    --chip: #eef2f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1115; --card: #171a21; --ink: #e8eaee; --muted: #9aa3af; --line: #2a2f39;
+      --accent: #4c8dff; --accent-ink: #0f1115; --good: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222733;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 700; font-size: 18px; }
+  .brand small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .wallet { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 3px 10px; font-size: 13px; color: var(--muted); }
+  .chip.role { color: var(--accent); font-weight: 600; }
+  .chip.on { color: var(--good); font-weight: 600; } .chip.off { color: var(--bad); font-weight: 600; } .chip.wait { color: var(--warn); font-weight: 600; }
+  main { max-width: 1040px; margin: 0 auto; padding: 20px 16px 60px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  .bar input { flex: 1 1 320px; }
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; overflow-x: auto; }
+  nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 10px 14px; font-weight: 600; white-space: nowrap; }
+  nav button.active { color: var(--ink); border-bottom-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h3 { margin: 0 0 4px; font-size: 16px; }
+  .card img.photo { width: 100%; height: 140px; object-fit: cover; border-radius: 8px; margin-bottom: 8px; background: var(--chip); }
+  .price { font-size: 20px; font-weight: 700; margin: 6px 0; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .meta a { color: var(--accent); }
+  .desc { font-size: 14px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+  .state, .cat { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--chip); margin-right: 4px; }
+  .cat { color: var(--accent); }
+  .state.Completed { color: var(--good); } .state.Disputed { color: var(--bad); } .state.Funded, .state.Shipped { color: var(--warn); }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 0; }
+  textarea { resize: vertical; min-height: 80px; }
+  form.stack { display: grid; gap: 12px; max-width: 520px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat b { display: block; font-size: 24px; }
+  @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  .scroll { overflow-x: auto; }
+  #log { font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height: 220px; overflow: auto; white-space: pre-wrap; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; display: none; max-width: 90vw; }
+  .empty { color: var(--muted); padding: 24px 0; }
+  .hidden { display: none !important; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .hint { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">SafeTrade <small>Escrow Marketplace</small></div>
+  <div class="wallet">
+    <span id="api" class="chip">Backend: checking...</span>
+    <span id="net" class="chip">Not connected</span>
+    <span id="acct" class="chip hidden"></span>
+    <span id="roles"></span>
+    <button id="connectBtn" class="primary">Connect Wallet</button>
+  </div>
+</header>
+
+<main>
+  <div class="bar">
+    <input id="addr" placeholder="Escrow contract address (0x...)">
+    <button id="loadBtn">Load contract</button>
+    <span id="paused" class="chip hidden" style="color:var(--bad)">Paused</span>
+  </div>
+
+  <nav>
+    <button data-tab="market" class="active">Marketplace</button>
+    <button data-tab="sell">Sell an Item</button>
+    <button data-tab="mine">My Deals</button>
+    <button data-tab="wallet">Withdraw</button>
+    <button data-tab="activity">Activity &amp; Stats</button>
+    <button data-tab="admin">Admin / Arbiter</button>
+  </nav>
+
+  <section id="tab-market">
+    <div id="searchBar" class="bar hidden">
+      <input id="q" placeholder="Search titles and descriptions">
+      <select id="catFilter"><option value="">All categories</option></select>
+    </div>
+    <div id="listings" class="grid"></div>
+  </section>
+
+  <section id="tab-sell" class="hidden">
+    <form id="sellForm" class="stack card">
+      <h2>List an item</h2>
+      <label>Title (stored on-chain) <input id="sTitle" maxlength="100" required placeholder="e.g. Used laptop"></label>
+      <label>Currency
+        <select id="sCur"><option value="eth">ETH</option><option value="token">ERC-20 token</option></select>
+      </label>
+      <label id="sTokWrap" class="hidden">Token address <input id="sTok" placeholder="0x..."></label>
+      <label>Price <input id="sPrice" required placeholder="e.g. 0.005"></label>
+      <div id="sMetaWrap" class="stack" style="display:grid;gap:12px">
+        <label>Category <select id="sCat"></select></label>
+        <label>Description (stored by the backend) <textarea id="sDesc" maxlength="500" placeholder="Condition, what is included, pickup or shipping details"></textarea></label>
+        <label>Image link (optional) <input id="sImg" maxlength="300" placeholder="https://..."></label>
+        <p class="hint">After the listing is created, your wallet asks you to sign the details. The signature proves they came from you; it costs no gas.</p>
+      </div>
+      <button class="primary" type="submit">Create Listing</button>
+    </form>
+  </section>
+
+  <section id="tab-mine" class="hidden">
+    <div class="two">
+      <div><h2>My purchases</h2><div id="buying" class="grid" style="grid-template-columns:1fr"></div></div>
+      <div><h2>My sales</h2><div id="selling" class="grid" style="grid-template-columns:1fr"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-wallet" class="hidden">
+    <div class="card">
+      <h2>Funds you can withdraw</h2>
+      <table><thead><tr><th>Currency</th><th>Amount</th><th></th></tr></thead><tbody id="balances"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-activity" class="hidden">
+    <div id="statsOff" class="empty hidden">The backend is offline, so marketplace stats and history are unavailable. Contract actions still work.</div>
+    <div id="stats" class="stats"></div>
+    <div class="card scroll">
+      <h2>Recent activity</h2>
+      <table><thead><tr><th>Time</th><th>Event</th><th>Deal</th><th>Transaction</th></tr></thead><tbody id="activity"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-admin" class="hidden">
+    <div class="two">
+      <div class="card">
+        <h2>Open disputes (Arbiter)</h2>
+        <div id="disputes"></div>
+      </div>
+      <div class="card">
+        <h2>Platform settings (Admin)</h2>
+        <p class="meta">Fee: <b id="feeNow">-</b> &middot; Shipping window: <b id="winNow">-</b></p>
+        <form id="feeForm" class="bar"><input id="feeIn" placeholder="Fee in basis points (100 = 1%)"><button>Set Fee</button></form>
+        <div class="bar"><button id="pauseBtn">Pause</button><button id="unpauseBtn">Unpause</button></div>
+        <h2 style="margin-top:16px">Collected fees</h2>
+        <table><tbody id="fees"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <div class="card" style="margin-top:20px">
+    <h2>Live contract events</h2>
+    <div id="log" class="meta">Events will appear here.</div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+const ABI = [{"inputs":[{"internalType":"address","name":"arbiter","type":"address"}],"stateMutability":"nonpayable","type":"constructor"},{"inputs":[],"name":"AccessControlBadConfirmation","type":"error"},{"inputs":[{"internalType":"address","name":"account","type":"address"},{"internalType":"bytes32","name":"neededRole","type":"bytes32"}],"name":"AccessControlUnauthorizedAccount","type":"error"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"DealNotFound","type":"error"},{"inputs":[],"name":"DirectPaymentNotAllowed","type":"error"},{"inputs":[],"name":"EnforcedPause","type":"error"},{"inputs":[],"name":"EthTransferFailed","type":"error"},{"inputs":[],"name":"ExpectedPause","type":"error"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"},{"internalType":"enum EscrowMarketplace.State","name":"current","type":"uint8"}],"name":"InvalidState","type":"error"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"NotBuyer","type":"error"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"NotParticipant","type":"error"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"NotSeller","type":"error"},{"inputs":[],"name":"NothingToWithdraw","type":"error"},{"inputs":[],"name":"ReentrancyGuardReentrantCall","type":"error"},{"inputs":[{"internalType":"address","name":"token","type":"address"}],"name":"SafeERC20FailedOperation","type":"error"},{"inputs":[{"internalType":"uint256","name":"expected","type":"uint256"},{"internalType":"uint256","name":"sent","type":"uint256"}],"name":"WrongPaymentAmount","type":"error"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":true,"internalType":"address","name":"buyer","type":"address"},{"indexed":false,"internalType":"uint256","name":"amount","type":"uint256"}],"name":"BuyerRefunded","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":false,"internalType":"uint256","name":"sellerAmount","type":"uint256"},{"indexed":false,"internalType":"uint256","name":"fee","type":"uint256"}],"name":"DeliveryConfirmed","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":true,"internalType":"address","name":"raisedBy","type":"address"},{"indexed":false,"internalType":"string","name":"reason","type":"string"}],"name":"DisputeRaised","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":true,"internalType":"address","name":"arbiter","type":"address"},{"indexed":false,"internalType":"bool","name":"refundedBuyer","type":"bool"}],"name":"DisputeResolved","type":"event"},{"anonymous":false,"inputs":[{"indexed":false,"internalType":"uint256","name":"oldFeeBps","type":"uint256"},{"indexed":false,"internalType":"uint256","name":"newFeeBps","type":"uint256"}],"name":"FeeUpdated","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"address","name":"to","type":"address"},{"indexed":true,"internalType":"address","name":"token","type":"address"},{"indexed":false,"internalType":"uint256","name":"amount","type":"uint256"}],"name":"FeesWithdrawn","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":true,"internalType":"address","name":"seller","type":"address"},{"indexed":false,"internalType":"address","name":"token","type":"address"},{"indexed":false,"internalType":"uint256","name":"price","type":"uint256"},{"indexed":false,"internalType":"string","name":"title","type":"string"}],"name":"ItemListed","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":true,"internalType":"address","name":"buyer","type":"address"},{"indexed":false,"internalType":"uint256","name":"amount","type":"uint256"}],"name":"ItemPurchased","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"},{"indexed":false,"internalType":"uint256","name":"timestamp","type":"uint256"}],"name":"ItemShipped","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"ListingCancelled","type":"event"},{"anonymous":false,"inputs":[{"indexed":false,"internalType":"address","name":"account","type":"address"}],"name":"Paused","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"bytes32","name":"role","type":"bytes32"},{"indexed":true,"internalType":"bytes32","name":"previousAdminRole","type":"bytes32"},{"indexed":true,"internalType":"bytes32","name":"newAdminRole","type":"bytes32"}],"name":"RoleAdminChanged","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"bytes32","name":"role","type":"bytes32"},{"indexed":true,"internalType":"address","name":"account","type":"address"},{"indexed":true,"internalType":"address","name":"sender","type":"address"}],"name":"RoleGranted","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"bytes32","name":"role","type":"bytes32"},{"indexed":true,"internalType":"address","name":"account","type":"address"},{"indexed":true,"internalType":"address","name":"sender","type":"address"}],"name":"RoleRevoked","type":"event"},{"anonymous":false,"inputs":[{"indexed":false,"internalType":"address","name":"account","type":"address"}],"name":"Unpaused","type":"event"},{"anonymous":false,"inputs":[{"indexed":true,"internalType":"address","name":"account","type":"address"},{"indexed":true,"internalType":"address","name":"token","type":"address"},{"indexed":false,"internalType":"uint256","name":"amount","type":"uint256"}],"name":"Withdrawal","type":"event"},{"inputs":[],"name":"ARBITER_ROLE","outputs":[{"internalType":"bytes32","name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"DEFAULT_ADMIN_ROLE","outputs":[{"internalType":"bytes32","name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"MAX_FEE_BPS","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"cancelListing","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"address","name":"","type":"address"}],"name":"collectedFees","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"confirmDelivery","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[],"name":"contractEthBalance","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"string","name":"title","type":"string"},{"internalType":"uint256","name":"price","type":"uint256"},{"internalType":"address","name":"token","type":"address"}],"name":"createListing","outputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"stateMutability":"nonpayable","type":"function"},{"inputs":[],"name":"dealCount","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"","type":"uint256"}],"name":"deals","outputs":[{"internalType":"uint256","name":"id","type":"uint256"},{"internalType":"address","name":"seller","type":"address"},{"internalType":"address","name":"buyer","type":"address"},{"internalType":"address","name":"token","type":"address"},{"internalType":"uint256","name":"price","type":"uint256"},{"internalType":"uint256","name":"shipDeadline","type":"uint256"},{"internalType":"enum EscrowMarketplace.State","name":"state","type":"uint8"},{"internalType":"string","name":"title","type":"string"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"feeBps","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"getDeal","outputs":[{"components":[{"internalType":"uint256","name":"id","type":"uint256"},{"internalType":"address","name":"seller","type":"address"},{"internalType":"address","name":"buyer","type":"address"},{"internalType":"address","name":"token","type":"address"},{"internalType":"uint256","name":"price","type":"uint256"},{"internalType":"uint256","name":"shipDeadline","type":"uint256"},{"internalType":"enum EscrowMarketplace.State","name":"state","type":"uint8"},{"internalType":"string","name":"title","type":"string"}],"internalType":"struct EscrowMarketplace.Deal","name":"","type":"tuple"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"bytes32","name":"role","type":"bytes32"}],"name":"getRoleAdmin","outputs":[{"internalType":"bytes32","name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"bytes32","name":"role","type":"bytes32"},{"internalType":"address","name":"account","type":"address"}],"name":"grantRole","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"bytes32","name":"role","type":"bytes32"},{"internalType":"address","name":"account","type":"address"}],"name":"hasRole","outputs":[{"internalType":"bool","name":"","type":"bool"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"markShipped","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[],"name":"pause","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[],"name":"paused","outputs":[{"internalType":"bool","name":"","type":"bool"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"address","name":"","type":"address"},{"internalType":"address","name":"","type":"address"}],"name":"pendingWithdrawals","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"purchaseWithETH","outputs":[],"stateMutability":"payable","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"purchaseWithToken","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"},{"internalType":"string","name":"reason","type":"string"}],"name":"raiseDispute","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"}],"name":"refundAfterTimeout","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"bytes32","name":"role","type":"bytes32"},{"internalType":"address","name":"callerConfirmation","type":"address"}],"name":"renounceRole","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"uint256","name":"dealId","type":"uint256"},{"internalType":"bool","name":"refundBuyer","type":"bool"}],"name":"resolveDispute","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"bytes32","name":"role","type":"bytes32"},{"internalType":"address","name":"account","type":"address"}],"name":"revokeRole","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"uint256","name":"newFeeBps","type":"uint256"}],"name":"setFee","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"uint256","name":"newWindow","type":"uint256"}],"name":"setShippingWindow","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[],"name":"shippingWindow","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"internalType":"bytes4","name":"interfaceId","type":"bytes4"}],"name":"supportsInterface","outputs":[{"internalType":"bool","name":"","type":"bool"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"unpause","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"address","name":"token","type":"address"}],"name":"withdraw","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"internalType":"address","name":"token","type":"address"},{"internalType":"address payable","name":"to","type":"address"}],"name":"withdrawFees","outputs":[],"stateMutability":"nonpayable","type":"function"},{"stateMutability":"payable","type":"receive"}];
+const ERC20_ABI = [
+  "function approve(address,uint256) returns (bool)",
+  "function allowance(address,address) view returns (uint256)",
+  "function decimals() view returns (uint8)",
+  "function symbol() view returns (string)"
+];
+const STATES = ["Listed", "Funded", "Shipped", "Completed", "Disputed", "Refunded", "Cancelled"];
+const ZERO = "0x0000000000000000000000000000000000000000";
+const DEFAULT_CATEGORIES = ["Electronics", "Home", "Fashion", "Vehicles", "Books", "Other"];
+const EXPLORERS = { 11155111: "https://sepolia.etherscan.io", 1: "https://etherscan.io" };
+
+let provider, signer, me, escrow, chainId = null, isAdmin = false, isArbiter = false;
+let API = null;          // backend base URL when online, else null
+let categories = DEFAULT_CATEGORIES;
+const tokenInfo = {};    // address -> {symbol, decimals}
+const $ = (id) => document.getElementById(id);
+const short = (a) => a.slice(0, 6) + "..." + a.slice(-4);
+
+function toast(msg, ms = 3500) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), ms);
+}
+function log(line) {
+  const el = $("log");
+  if (el.dataset.started !== "1") { el.textContent = ""; el.dataset.started = "1"; }
+  el.textContent = new Date().toLocaleTimeString() + "  " + line + "\n" + el.textContent;
+}
+function errMsg(e) {
+  try {
+    if (e?.data && escrow) { const p = escrow.interface.parseError(e.data); if (p) return p.name; }
+  } catch (_) {}
+  return e?.reason || e?.shortMessage || e?.info?.error?.message || e?.message || String(e);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------- backend --
+// The page works in two modes. With the backend online it gets listings,
+// search, descriptions, stats and history from the API. Without it, it reads
+// everything straight from the contract (no search or descriptions).
+async function api(path, opts) {
+  const res = await fetch(API + path, opts);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Backend error " + res.status);
+  return body;
+}
+let retryTimer = null;
+async function detectBackend() {
+  const candidates = [];
+  if (location.protocol.startsWith("http")) candidates.push(location.origin);
+  if (!candidates.includes("http://localhost:4000")) candidates.push("http://localhost:4000");
+  let starting = false;
+  for (const base of candidates) {
+    try {
+      const res = await fetch(base + "/api/health", { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const h = await res.json();
+        API = base;
+        categories = h.categories || DEFAULT_CATEGORIES;
+        setApiChip("on");
+        return h;
+      }
+      if (res.status === 503) { starting = true; break; }   // server is up, still reading the chain
+    } catch (_) {}
+  }
+  API = null;
+  setApiChip(starting ? "wait" : "off");
+  // A host such as Render may be waking up or catching up: try again shortly.
+  clearTimeout(retryTimer);
+  if (starting) retryTimer = setTimeout(async () => { if (await detectBackend()) { fillCategories(); refresh(); } }, 10000);
+  return null;
+}
+function setApiChip(mode) {
+  const text = { on: "Backend: online", off: "Backend: offline", wait: "Backend: starting..." };
+  $("api").textContent = text[mode];
+  $("api").className = "chip " + mode;
+  const on = mode === "on";
+  $("searchBar").classList.toggle("hidden", !on);
+  $("sMetaWrap").classList.toggle("hidden", !on);
+  $("statsOff").classList.toggle("hidden", on);
+}
+// After a transaction, wait until the backend has indexed that block so the
+// page never shows stale data.
+async function waitForIndexer(block) {
+  if (!API) return;
+  for (let i = 0; i < 40; i++) {
+    try { if ((await api("/api/health")).lastIndexedBlock >= block) return; }
+    catch (_) { setApiChip("off"); API = null; return; }
+    await sleep(500);
+  }
+}
+// The exact text the seller signs; the backend rebuilds it to verify.
+function metadataMessage(dealId, { category, description, imageUrl }) {
+  return ["SafeTrade listing details", `Deal ID: ${dealId}`, `Category: ${category}`,
+    `Description: ${description}`, `Image: ${imageUrl || "none"}`].join("\n");
+}
+
+// ---------------------------------------------------------------- helpers --
+async function token(addr) {
+  if (addr === ZERO) return { symbol: "ETH", decimals: 18 };
+  if (!tokenInfo[addr]) {
+    const c = new ethers.Contract(addr, ERC20_ABI, provider);
+    try { tokenInfo[addr] = { symbol: await c.symbol(), decimals: Number(await c.decimals()) }; }
+    catch (_) { tokenInfo[addr] = { symbol: short(addr), decimals: 18 }; }
+  }
+  return tokenInfo[addr];
+}
+async function fmt(amount, addr) {
+  const t = await token(addr);
+  return ethers.formatUnits(amount, t.decimals) + " " + t.symbol;
+}
+// One deal shape for both sources (contract struct or backend JSON).
+function normalize(d) {
+  return { id: Number(d.id), seller: d.seller, buyer: d.buyer, token: d.token, price: BigInt(d.price),
+    shipDeadline: Number(d.shipDeadline), state: Number(d.state), title: d.title, metadata: d.metadata || null };
+}
+
+// ------------------------------------------------------------ wallet setup --
+async function connect() {
+  if (!window.ethereum) { toast("No wallet found. Install MetaMask."); return; }
+  provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  signer = await provider.getSigner();
+  me = (await signer.getAddress());
+  const net = await provider.getNetwork();
+  chainId = Number(net.chainId);
+  $("net").textContent = chainId === 11155111 ? "Sepolia" : net.name === "unknown" ? "Chain " + chainId : net.name;
+  $("acct").textContent = short(me); $("acct").classList.remove("hidden");
+  $("connectBtn").textContent = "Connected";
+  if (window.ethereum.on) {
+    window.ethereum.on("accountsChanged", () => location.reload());
+    window.ethereum.on("chainChanged", () => location.reload());
+  }
+  const health = await detectBackend();
+  if (health && health.chainId !== chainId) toast(`Switch MetaMask to the network the backend uses (chain ${health.chainId}).`, 8000);
+  if (!$("addr").value && health?.contract) $("addr").value = health.contract;   // backend knows the address
+  try { const saved = localStorage.getItem("safetrade.addr"); if (saved && !$("addr").value) $("addr").value = saved; } catch (_) {}
+  if ($("addr").value) await loadContract();
+}
+
+async function loadContract() {
+  if (!signer) { toast("Connect your wallet first"); return; }
+  const addr = $("addr").value.trim();
+  if (!ethers.isAddress(addr)) { toast("Enter a valid contract address"); return; }
+  if ((await provider.getCode(addr)) === "0x") { toast("No contract at that address on this network. Check the MetaMask network."); return; }
+  escrow = new ethers.Contract(addr, ABI, signer);
+  try { localStorage.setItem("safetrade.addr", addr); } catch (_) {}
+  isAdmin = await escrow.hasRole(await escrow.DEFAULT_ADMIN_ROLE(), me);
+  isArbiter = await escrow.hasRole(await escrow.ARBITER_ROLE(), me);
+  $("roles").innerHTML = (isAdmin ? '<span class="chip role">Admin</span> ' : "") + (isArbiter ? '<span class="chip role">Arbiter</span>' : "");
+  escrow.removeAllListeners();
+  for (const ev of ["ItemListed", "ItemPurchased", "ItemShipped", "DeliveryConfirmed", "DisputeRaised", "DisputeResolved", "BuyerRefunded", "ListingCancelled", "Withdrawal", "FeeUpdated", "FeesWithdrawn"]) {
+    escrow.on(ev, (...args) => {
+      const e = args.at(-1);
+      const vals = e.args ? Array.from(e.args).map((v) => (typeof v === "string" && v.startsWith("0x") && v.length === 42 ? short(v) : (typeof v === "bigint" && v >= 10n ** 12n ? ethers.formatUnits(v, 18) : v.toString()))) : [];
+      log(ev + "(" + vals.join(", ") + ")");
+      refresh();
+    });
+  }
+  log("Loaded contract " + short(addr) + (API ? " · backend " + API : " · backend offline, reading the chain directly"));
+  await refresh();
+}
+
+// Send a transaction; returns the receipt, or null if it failed.
+async function send(label, fn) {
+  try {
+    toast(label + ": confirm in your wallet...", 8000);
+    const tx = await fn();
+    toast(label + ": waiting for the block (about 12 seconds on Sepolia)...", 30000);
+    const receipt = await tx.wait();
+    toast(label + ": done");
+    await refresh();
+    return receipt;
+  } catch (e) { toast(label + " failed: " + errMsg(e), 6000); return null; }
+}
+
+async function chainDeals() {
+  const n = Number(await escrow.dealCount());
+  const out = [];
+  for (let i = 1; i <= n; i++) out.push(normalize(await escrow.getDeal(i)));
+  return out;
+}
+async function loadDeals() {
+  if (API) {
+    try {
+      await waitForIndexer(await provider.getBlockNumber());
+      if (API) return (await api("/api/deals")).deals.map(normalize);
+    } catch (_) { API = null; setApiChip("off"); }
+  }
+  return chainDeals();
+}
+
+function dealCard(d, priceText, buttons) {
+  const s = STATES[d.state];
+  const m = d.metadata;
+  const div = document.createElement("div");
+  div.className = "card";
+  div.innerHTML = `${m && m.imageUrl ? '<img class="photo" alt="">' : ""}
+    <div class="meta">Deal #${d.id} &middot; seller ${short(d.seller)}</div>
+    <h3></h3>${m ? '<div class="desc"></div>' : ""}<div class="price">${priceText}</div>
+    ${m ? '<span class="cat"></span>' : ""}<span class="state ${s}">${s}</span>
+    ${d.state === 1 ? `<div class="meta">Ship by ${new Date(d.shipDeadline * 1000).toLocaleString()}</div>` : ""}
+    <div class="actions"></div>`;
+  div.querySelector("h3").textContent = d.title;               // textContent: never inject HTML from users
+  if (m) { div.querySelector(".desc").textContent = m.description; div.querySelector(".cat").textContent = m.category; }
+  if (m && m.imageUrl) { const img = div.querySelector("img"); img.src = m.imageUrl; img.onerror = () => img.remove(); }
+  const box = div.querySelector(".actions");
+  for (const [text, cls, handler] of buttons) {
+    const b = document.createElement("button");
+    b.textContent = text; if (cls) b.className = cls; b.onclick = handler; box.appendChild(b);
+  }
+  return div;
+}
+
+async function buy(d) {
+  if (d.token === ZERO) return send("Buy", () => escrow.purchaseWithETH(d.id, { value: d.price }));
+  const erc = new ethers.Contract(d.token, ERC20_ABI, signer);
+  const spender = await escrow.getAddress();
+  if ((await erc.allowance(me, spender)) < d.price) await send("Approve token", () => erc.approve(spender, d.price));
+  return send("Buy", () => escrow.purchaseWithToken(d.id));
+}
+
+// Refreshes are serialized: events often arrive in bursts, and overlapping
+// refreshes would otherwise append duplicate rows.
+let running = null, again = false;
+async function refresh() {
+  if (!escrow) return;
+  if (running) { again = true; return running; }
+  running = (async () => { do { again = false; await render(); } while (again); })();
+  try { await running; } finally { running = null; }
+}
+
+async function render() {
+  $("paused").classList.toggle("hidden", !(await escrow.paused()));
+  const deals = await loadDeals();
+  const meL = me.toLowerCase();
+  await renderMarket(deals);
+
+  // My deals
+  const B = $("buying"), S = $("selling"); B.innerHTML = ""; S.innerHTML = "";
+  for (const d of deals) {
+    const st = d.state, price = await fmt(d.price, d.token);
+    if (d.buyer.toLowerCase() === meL) {
+      const btns = [];
+      if (st === 2) btns.push(["Confirm Delivery", "primary", () => send("Confirm delivery", () => escrow.confirmDelivery(d.id))]);
+      if (st === 1 || st === 2) btns.push(["Raise Dispute", "danger", () => { const r = prompt("Reason for dispute?"); if (r) send("Dispute", () => escrow.raiseDispute(d.id, r)); }]);
+      if (st === 1) btns.push(["Refund (seller missed deadline)", "", () => send("Refund", () => escrow.refundAfterTimeout(d.id))]);
+      B.appendChild(dealCard(d, price, btns));
+    }
+    if (d.seller.toLowerCase() === meL) {
+      const btns = [];
+      if (st === 0) btns.push(["Cancel Listing", "danger", () => send("Cancel", () => escrow.cancelListing(d.id))]);
+      if (st === 1) btns.push(["Mark Shipped", "primary", () => send("Mark shipped", () => escrow.markShipped(d.id))]);
+      if (st === 1 || st === 2) btns.push(["Raise Dispute", "danger", () => { const r = prompt("Reason for dispute?"); if (r) send("Dispute", () => escrow.raiseDispute(d.id, r)); }]);
+      S.appendChild(dealCard(d, price, btns));
+    }
+  }
+  if (!B.children.length) B.innerHTML = '<div class="empty">You have not bought anything yet.</div>';
+  if (!S.children.length) S.innerHTML = '<div class="empty">You have not listed anything yet.</div>';
+
+  // Balances: always live from the contract (money must be exact).
+  const tokens = [ZERO, ...new Set(deals.map((d) => d.token).filter((t) => t !== ZERO))];
+  const bal = $("balances"); bal.innerHTML = "";
+  for (const t of tokens) {
+    const amt = await escrow.pendingWithdrawals(me, t);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${(await token(t)).symbol}</td><td>${await fmt(amt, t)}</td><td></td>`;
+    const b = document.createElement("button"); b.textContent = "Withdraw"; b.className = "primary"; b.disabled = amt === 0n;
+    b.onclick = () => send("Withdraw", () => escrow.withdraw(t));
+    tr.lastChild.appendChild(b); bal.appendChild(tr);
+  }
+
+  await renderActivity();
+
+  // Admin / arbiter
+  $("feeNow").textContent = (Number(await escrow.feeBps()) / 100) + "%";
+  $("winNow").textContent = (Number(await escrow.shippingWindow()) / 86400) + " days";
+  const D = $("disputes"); D.innerHTML = "";
+  const disputed = deals.filter((d) => d.state === 4);
+  if (!disputed.length) D.innerHTML = '<div class="empty">No open disputes.</div>';
+  for (const d of disputed) {
+    D.appendChild(dealCard(d, await fmt(d.price, d.token), isArbiter ? [
+      ["Refund Buyer", "danger", () => send("Resolve", () => escrow.resolveDispute(d.id, true))],
+      ["Pay Seller", "primary", () => send("Resolve", () => escrow.resolveDispute(d.id, false))]
+    ] : [["Arbiter only", "", () => {}]]));
+  }
+  const F = $("fees"); F.innerHTML = "";
+  for (const t of tokens) {
+    const amt = await escrow.collectedFees(t);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${await fmt(amt, t)}</td><td></td>`;
+    const b = document.createElement("button"); b.textContent = "Withdraw Fees"; b.disabled = !isAdmin || amt === 0n;
+    b.onclick = () => send("Withdraw fees", () => escrow.withdrawFees(t, me));
+    tr.lastChild.appendChild(b); F.appendChild(tr);
+  }
+  for (const id of ["pauseBtn", "unpauseBtn"]) $(id).disabled = !isAdmin;
+  $("feeForm").querySelector("button").disabled = !isAdmin;
+}
+
+// Marketplace: search and category filter are answered by the backend.
+async function renderMarket(deals) {
+  let open = deals.filter((d) => d.state === 0);
+  const q = $("q").value.trim(), cat = $("catFilter").value;
+  if (API && (q || cat)) {
+    try {
+      const params = new URLSearchParams({ state: "Listed" });
+      if (q) params.set("q", q);
+      if (cat) params.set("category", cat);
+      open = (await api("/api/deals?" + params)).deals.map(normalize);
+    } catch (_) {}
+  }
+  const L = $("listings"); L.innerHTML = "";
+  if (!open.length) L.innerHTML = q || cat ? '<div class="empty">No listings match your search.</div>'
+    : '<div class="empty">No items for sale yet. List one in "Sell an Item".</div>';
+  const meL = me.toLowerCase();
+  for (const d of open) {
+    const mine = d.seller.toLowerCase() === meL;
+    L.appendChild(dealCard(d, await fmt(d.price, d.token), mine ? [["Your listing", "", () => {}]] : [["Buy now", "primary", () => buy(d)]]));
+  }
+}
+
+// Activity & Stats tab, built from the backend's indexed history.
+async function renderActivity() {
+  const S = $("stats"), A = $("activity");
+  if (!API) { S.innerHTML = ""; A.innerHTML = ""; return; }
+  try {
+    const [stats, act] = await Promise.all([api("/api/stats"), api("/api/activity?limit=25")]);
+    const tiles = [
+      ["Total deals", stats.totalDeals], ["For sale", stats.byState.Listed],
+      ["In escrow", stats.byState.Funded + stats.byState.Shipped], ["Completed", stats.byState.Completed],
+      ["Open disputes", stats.byState.Disputed], ["Refunded", stats.byState.Refunded],
+    ];
+    for (const t of stats.perToken) {
+      if (t.completedSales || BigInt(t.feesCollected)) {
+        tiles.push([t.symbol + " sales volume", ethers.formatUnits(t.volume, t.decimals)]);
+        tiles.push([t.symbol + " fees collected", ethers.formatUnits(t.feesCollected, t.decimals)]);
+      }
+    }
+    S.innerHTML = "";
+    for (const [label, value] of tiles) {
+      const div = document.createElement("div"); div.className = "card stat";
+      div.innerHTML = "<b></b><span class='meta'></span>";
+      div.querySelector("b").textContent = value; div.querySelector("span").textContent = label;
+      S.appendChild(div);
+    }
+    const explorer = EXPLORERS[chainId];
+    A.innerHTML = act.events.length ? "" : '<tr><td colspan="4" class="meta">No activity yet.</td></tr>';
+    for (const e of act.events) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td></td><td></td><td></td><td class='meta'></td>";
+      tr.children[0].textContent = new Date(e.timestamp * 1000).toLocaleString();
+      tr.children[1].textContent = e.name;
+      tr.children[2].textContent = e.dealId ? "#" + e.dealId : "-";
+      if (explorer) {
+        const a = document.createElement("a");
+        a.href = explorer + "/tx/" + e.txHash; a.target = "_blank"; a.rel = "noopener"; a.textContent = short(e.txHash);
+        tr.children[3].appendChild(a);
+      } else tr.children[3].textContent = short(e.txHash);
+      A.appendChild(tr);
+    }
+  } catch (_) {}
+}
+
+// ----------------------------------------------------------------- wiring --
+$("connectBtn").onclick = connect;
+$("loadBtn").onclick = loadContract;
+document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + b.dataset.tab));
+}));
+function fillCategories() {
+  $("sCat").innerHTML = ""; $("catFilter").innerHTML = '<option value="">All categories</option>';
+  for (const c of categories) { $("sCat").add(new Option(c, c)); $("catFilter").add(new Option(c, c)); }
+}
+let searchTimer;
+$("q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 300); };
+$("catFilter").onchange = refresh;
+$("sCur").onchange = () => $("sTokWrap").classList.toggle("hidden", $("sCur").value !== "token");
+$("sellForm").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!escrow) { toast("Load the contract first"); return; }
+  const tok = $("sCur").value === "token" ? $("sTok").value.trim() : ZERO;
+  if (tok !== ZERO && !ethers.isAddress(tok)) { toast("Invalid token address"); return; }
+  let price;
+  try { price = ethers.parseUnits($("sPrice").value.trim(), (await token(tok)).decimals); } catch (_) { toast("Invalid price"); return; }
+  const details = { category: $("sCat").value, description: $("sDesc").value.trim(), imageUrl: $("sImg").value.trim() };
+  const receipt = await send("List item", () => escrow.createListing($("sTitle").value.trim(), price, tok));
+  if (!receipt) return;
+  // Step 2: the seller signs the off-chain details; the backend checks the signature.
+  if (API && details.description) {
+    const ev = receipt.logs.map((l) => { try { return escrow.interface.parseLog(l); } catch (_) { return null; } })
+      .find((p) => p && p.name === "ItemListed");
+    if (ev) {
+      try {
+        const dealId = Number(ev.args.dealId);
+        const signature = await signer.signMessage(metadataMessage(dealId, details));
+        await api(`/api/deals/${dealId}/metadata`, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...details, signature }) });
+        toast("Listing and details saved");
+        await refresh();
+      } catch (err) { toast("Listed on-chain, but details were not saved: " + errMsg(err), 6000); }
+    }
+  }
+  $("sellForm").reset(); $("sTokWrap").classList.add("hidden");
+};
+$("feeForm").onsubmit = (e) => { e.preventDefault(); send("Set fee", () => escrow.setFee(BigInt($("feeIn").value || "0"))); };
+$("pauseBtn").onclick = () => send("Pause", () => escrow.pause());
+$("unpauseBtn").onclick = () => send("Unpause", () => escrow.unpause());
+
+fillCategories();
+detectBackend().then(fillCategories);
+</script>
+</body>
+</html>
